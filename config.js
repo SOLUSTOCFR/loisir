@@ -2,7 +2,7 @@
 window.APP_CONFIG = {
   // Adresse du relais Google (Apps Script) : à coller après le déploiement (voir LISEZ-MOI.md, étape 3).
   // Tant qu'elle est vide, l'appli fonctionne en local sur le téléphone, sans envoi vers le Drive.
-  SCRIPT_URL: "",
+  SCRIPT_URL: "https://script.google.com/macros/s/AKfycbzlq4znc_QQaAbSHHUAr-YSIKxaAcvFR9r482_GpeAYhLDgmllR8Jj_UKZHTkgfT-nYpg/exec",
 
   // Lots proposés à la connexion (on peut aussi taper un autre lot à la main).
   LOTS: ["FETE-1"],

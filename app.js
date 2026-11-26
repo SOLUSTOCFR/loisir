@@ -339,6 +339,15 @@
     IA_429: "L'IA est saturée, réessaie dans un instant."
   };
 
+  // Lecture IA automatique : 4 s après la dernière photo (le temps d'en prendre 2 à 4), l'IA choisit le titre en français.
+  var aiTimer = null;
+  function scheduleAi() {
+    if (!CFG.SCRIPT_URL) return;
+    clearTimeout(aiTimer);
+    $("aiMsg").className = "msg"; $("aiMsg").textContent = "✨ L'IA va lire les photos dans quelques secondes (prends les autres photos de l'article)…";
+    aiTimer = setTimeout(function () { if (photos.length && !$("aiBtn").disabled) readLabel(); }, 4000);
+  }
+
   function readLabel() {
     if (!photos.length) { return; }
     if (!navigator.onLine) { $("aiMsg").textContent = "Pas de réseau : la lecture IA est impossible, tape à la main."; return; }
@@ -417,7 +426,7 @@
     cv.toBlob(function (b) {
       closeCrop();
       if (!b) { toast("Photo illisible, réessaie."); return; }
-      photos.push({ blob: b, url: URL.createObjectURL(b) }); renderThumbs();
+      photos.push({ blob: b, url: URL.createObjectURL(b) }); renderThumbs(); scheduleAi();
     }, "image/jpeg", CFG.PHOTO_QUALITY || 0.72);
   }
 
