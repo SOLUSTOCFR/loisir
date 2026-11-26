@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#a21caf">
+<meta name="robots" content="noindex, nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Inventaire loisir</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header id="bar" hidden>
+  <div class="bar-left">
+    <button id="backBtn" class="icon" aria-label="Retour" hidden>←</button>
+    <div>
+      <div id="barTitle">Inventaire loisir</div>
+      <div id="barSub" class="sub"></div>
+    </div>
+  </div>
+  <div class="bar-right">
+    <button id="syncChip" class="chip" type="button">…</button>
+    <button id="menuBtn" class="icon" aria-label="Menu">⋮</button>
+  </div>
+</header>
+
+<main>
+  <!-- 1. Connexion -->
+  <section id="vLogin" class="view">
+    <h1>Inventaire loisir 🎉</h1>
+    <p class="muted">Accès réservé. Le code t'a été donné par Brice.</p>
+    <label>Ton code d'accès
+      <input id="loginCode" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="ex. Loic01">
+    </label>
+    <label>Lot
+      <input id="loginLot" type="text" list="lotList" autocapitalize="characters" placeholder="ex. FETE-1">
+      <datalist id="lotList"></datalist>
+    </label>
+    <button id="loginBtn" class="primary big">Commencer</button>
+    <p id="loginMsg" class="msg" role="alert"></p>
+  </section>
+
+  <!-- 2. Palettes -->
+  <section id="vPalettes" class="view" hidden>
+    <h2>Palettes</h2>
+    <div class="row gap">
+      <input id="newPalName" type="text" placeholder="Nom de la palette (ex. FETE 1)" autocapitalize="characters">
+      <button id="newPalBtn" class="primary">Créer</button>
+    </div>
+    <p id="palMsg" class="msg" role="alert"></p>
+    <ul id="palList" class="cards"></ul>
+    <p id="palEmpty" class="muted" hidden>Aucune palette pour l'instant. Donne un nom à la première et crée-la.</p>
+  </section>
+
+  <!-- 3. Article -->
+  <section id="vArticle" class="view" hidden>
+    <div class="palhead row spread">
+      <div><strong id="artPal"></strong> <span id="artPalStats" class="muted"></span></div>
+      <button type="button" id="closeBtn" class="primary small">✔ Terminer</button>
+    </div>
+    <div id="closedBox" class="banner okb" hidden>✔ Palette terminée.
+      <button type="button" id="reopenBtn" class="link">✏️ Modifier / rajouter des articles</button></div>
+
+    <form id="artForm" autocomplete="off">
+      <div id="editBanner" class="banner" hidden>Modification d'un article déjà saisi.
+        <button type="button" id="cancelEdit" class="link">Annuler</button></div>
+
+      <label>Référence / code-barres
+        <div class="row gap">
+          <input id="fRef" type="text" inputmode="text" autocapitalize="characters" placeholder="Scanner ou taper">
+          <button type="button" id="scanBtn" class="secondary">📷 Scanner</button>
+        </div>
+      </label>
+
+      <div class="photos">
+        <div id="thumbs" class="thumbs"></div>
+        <label class="photoBtn" id="photoBtn">📸 Prendre une photo (jusqu'à 5)
+          <input id="fPhoto" type="file" accept="image/*" capture="environment" hidden>
+        </label>
+        <label class="photoBtn light" id="photoBtn2">🖼️ Choisir dans la galerie
+          <input id="fPhotoGal" type="file" accept="image/*" hidden>
+        </label>
+        <button type="button" id="aiBtn" class="secondary big" hidden>✨ Lire les photos (IA)</button>
+        <p id="aiMsg" class="msg" role="status"></p>
+      </div>
+
+      <label>Désignation en français <span class="muted">(traduite par l'IA si besoin)</span>
+        <textarea id="fDesig" rows="2" placeholder="Ex. Serviettes en papier fête – 8 pièces"></textarea>
+      </label>
+
+      <button type="button" id="varToggle" class="secondary big">📏 Plusieurs tailles / variantes (même photo)</button>
+      <div id="varBox" class="banner" style="color:inherit" hidden>
+        <p class="small" style="margin:0 0 8px"><strong>Une ligne par taille, même photo.</strong> Mets la taille et la quantité (en pièces) ; les lignes sans quantité sont ignorées.</p>
+        <div id="varRows"></div>
+        <div class="row gap">
+          <button type="button" id="varAdd" class="secondary">➕ Ajouter une taille</button>
+          <button type="button" id="varPreset" class="secondary">S · M · L · XL · XXL</button>
+        </div>
+        <button type="button" id="varOff" class="link">Annuler (saisie normale)</button>
+      </div>
+
+      <div class="grid2" id="qtyBox">
+        <label>Pièces par lot / paquet <span class="muted">(ex. 8 serviettes)</span>
+          <input id="fPpc" type="number" inputmode="numeric" min="0" step="1">
+        </label>
+        <label>Nombre de lots / paquets
+          <input id="fCartons" type="number" inputmode="numeric" min="0" step="1">
+        </label>
+        <label>Lots par palette
+          <input id="fCpp" type="number" inputmode="numeric" min="0" step="1">
+        </label>
+        <label>Pièces en vrac
+          <input id="fVrac" type="number" inputmode="numeric" min="0" step="1">
+        </label>
+      </div>
+      <label class="check"><input id="fRetrait" type="checkbox"> ↩ Retirer cette quantité <span class="muted">(correction d'une erreur : le total devient négatif)</span></label>
+
+      <div id="totalBox" class="total">
+        <div><span class="lbl">Total pièces</span> <strong id="tTotal">0</strong></div>
+        <div id="tPal" class="muted"></div>
+        <div id="tVal" class="muted"></div>
+      </div>
+
+      <div class="grid2">
+        <label>DLUO / DLC
+          <input id="fDluo" type="text" placeholder="ex. 03/2027">
+        </label>
+        <label>Prix public unitaire (€)
+          <input id="fPrix" type="number" inputmode="decimal" min="0" step="0.01">
+        </label>
+      </div>
+
+      <label>Client / origine <span class="muted">(facultatif)</span>
+        <input id="fClient" type="text" list="clientList" autocapitalize="characters">
+        <datalist id="clientList"></datalist>
+      </label>
+
+      <label>Commentaire <span class="muted">(abîmé, ouvert, mélangé…)</span>
+        <input id="fComment" type="text">
+      </label>
+
+      <p id="artMsg" class="msg" role="alert"></p>
+      <button type="submit" id="saveBtn" class="primary big">Enregistrer et article suivant</button>
+    </form>
+
+    <h3>Articles de cette palette</h3>
+    <ul id="lineList" class="cards"></ul>
+  </section>
+</main>
+
+<p id="ver" class="muted small center" style="margin:0 0 24px">Version 1</p>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="scanDlg">
+  <div id="reader"></div>
+  <p id="scanMsg" class="muted center">Place le code-barres dans le cadre.</p>
+  <button id="scanClose" class="secondary big">Fermer</button>
+</dialog>
+
+<dialog id="cropDlg">
+  <h3 style="margin-top:0">Cadre la photo</h3>
+  <p class="muted small">Déplace le cadre ou tire sur les coins pour ne garder que l'article.</p>
+  <div class="cropbox"><div id="cropWrap"><img id="cropImg" alt="">
+    <div id="cropRect"><i class="h tl" data-h="tl"></i><i class="h tr" data-h="tr"></i><i class="h bl" data-h="bl"></i><i class="h br" data-h="br"></i></div>
+  </div></div>
+  <button id="cropOk" type="button" class="primary big">✔ Valider le cadrage</button>
+  <button id="cropFull" type="button" class="secondary big">Garder la photo entière</button>
+  <button id="cropCancel" type="button" class="link big">Annuler</button>
+</dialog>
+
+<dialog id="menuDlg">
+  <h3>Menu</h3>
+  <button id="mSync" class="secondary big">Envoyer maintenant</button>
+  <button id="mCsv" class="secondary big">Sauvegarde sur le téléphone (CSV)</button>
+  <button id="mLogout" class="secondary big">Changer de personne / de lot</button>
+  <button id="mClose" class="link big">Fermer</button>
+  <p class="muted small" id="mInfo"></p>
+</dialog>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
