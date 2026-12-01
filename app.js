@@ -432,7 +432,7 @@
 
 
   // ---------- Appareil photo avec cadre en direct + recadrage automatique ----------
-  var cam = { stream: null, size: 0, track: null, torch: false, det: null, miss: 0, timer: null };
+  var cam = { stream: null, size: 0, track: null, torch: false, det: null, miss: 0, timer: null, hist: [], last: 0, lastBox: null, needMove: false, autoShot: true };
   var CAM_SIZES = [{ n: "auto (suit le produit)", auto: true, w: 0.92, h: 0.84 }, { n: "grand", w: 0.92, h: 0.84 }, { n: "moyen", w: 0.74, h: 0.62 }, { n: "petit", w: 0.54, h: 0.42 }, { n: "plein écran", w: 1, h: 1 }];
 
   function camGuideRect() {
@@ -496,19 +496,56 @@
       if (score > bestScore) { bestScore = score; best = { x0: x0, y0: y0, x1: x1, y1: y1 }; }
     }
     if (!best) return null;
-    var bw = best.x1 - best.x0 + 1, bh = best.y1 - best.y0 + 1, mx = bw * 0.07 + 1, my = bh * 0.07 + 1;
+    var bw = best.x1 - best.x0 + 1, bh = best.y1 - best.y0 + 1, mx = bw * 0.04 + 1, my = bh * 0.04 + 1;
     var rx = Math.max(0, best.x0 - mx), ry = Math.max(0, best.y0 - my);
     var rw = Math.min(W - rx, bw + 2 * mx), rh = Math.min(H - ry, bh + 2 * my);
     if (rw * rh > 0.9 * n || rw < W * 0.12 || rh < H * 0.12) return null;
     return { x: rx / W, y: ry / H, w: rw / W, h: rh / H };
   }
 
+  // Auto-déclenchement : quand le cadre colle au produit et ne bouge plus (≈ 1,2 s), la photo part toute seule.
+  function boxOk(r) {
+    // produit entier dans l'image, ni minuscule ni collé aux bords, plutôt au centre
+    var cxm = r.x + r.w / 2, cym = r.y + r.h / 2;
+    return r.x > 0.02 && r.y > 0.02 && r.x + r.w < 0.98 && r.y + r.h < 0.98 &&
+      r.w * r.h > 0.08 && r.w * r.h < 0.8 && Math.abs(cxm - 0.5) < 0.28 && Math.abs(cym - 0.5) < 0.28;
+  }
+  function boxStable(list) {
+    for (var i = 1; i < list.length; i++) {
+      var p = list[i - 1], q = list[i];
+      if (!p || !q) return false;
+      if (Math.abs(p.x - q.x) > 0.03 || Math.abs(p.y - q.y) > 0.03 || Math.abs(p.w - q.w) > 0.04 || Math.abs(p.h - q.h) > 0.04) return false;
+    }
+    return true;
+  }
+  function camState(st) {
+    var g = $("camGuide");
+    g.style.borderColor = st === "lock" ? "#22c55e" : st === "track" ? "#fbbf24" : "#fff";
+    g.style.boxShadow = "0 0 0 100vmax rgba(0,0,0," + (st === "lock" ? ".62" : ".5") + ")";
+  }
+
   function camAutoTick() {
     if (!cam.stream || cam.size !== 0 || !$("camDlg").open) return;
     var r = detectSubject($("camVideo")), a = cam.det;
-    if (r) { cam.miss = 0; cam.det = a ? { x: a.x + (r.x - a.x) * 0.4, y: a.y + (r.y - a.y) * 0.4, w: a.w + (r.w - a.w) * 0.4, h: a.h + (r.h - a.h) * 0.4 } : r; }
-    else if (++cam.miss > 4) cam.det = null;
+    if (r) { cam.miss = 0; cam.det = a ? { x: a.x + (r.x - a.x) * 0.5, y: a.y + (r.y - a.y) * 0.5, w: a.w + (r.w - a.w) * 0.5, h: a.h + (r.h - a.h) * 0.5 } : r; }
+    else if (++cam.miss > 3) cam.det = null;
     camLayout();
+    cam.hist.push(r); if (cam.hist.length > 5) cam.hist.shift();
+    var now = Date.now();
+    // après une photo, on attend que le produit change de place ou disparaisse avant d'en reprendre une
+    if (cam.needMove) {
+      if (!r || !cam.lastBox || Math.abs(r.x - cam.lastBox.x) > 0.12 || Math.abs(r.y - cam.lastBox.y) > 0.12 || Math.abs(r.w - cam.lastBox.w) > 0.15) cam.needMove = false;
+      camState(r ? "track" : "idle"); return;
+    }
+    var ready = r && boxOk(r) && cam.hist.length >= 5 && boxStable(cam.hist);
+    if (!ready) { camState(r ? "track" : "idle"); if (r) $("camMsg").textContent = "Cadre trouvé : garde le téléphone immobile…"; return; }
+    camState("lock");
+    if (!cam.autoShot) { $("camMsg").textContent = "Cadrage parfait ✔ appuie sur le bouton rond."; return; }
+    if (now - cam.last < 2500) return;
+    $("camMsg").textContent = "Cadrage parfait ✔ photo !";
+    cam.last = now; cam.lastBox = r; cam.needMove = true; cam.hist = [];
+    try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
+    setTimeout(camShot, 350); // le cadre reste vert un court instant avant la photo
   }
 
   function camLayout() {
@@ -529,11 +566,11 @@
         cam.stream = st; cam.track = st.getVideoTracks()[0];
         var v = $("camVideo"); v.srcObject = st;
         var p = v.play(); if (p && p.catch) p.catch(function () {});
-        $("camMsg").textContent = "Vise le produit : le cadre se place dessus tout seul. Appuie sur le bouton rond.";
+        $("camMsg").textContent = "Vise le produit : le cadre se place dessus. Quand il devient vert, la photo part toute seule.";
         try { var cp = cam.track.getCapabilities ? cam.track.getCapabilities() : {}; $("camTorch").hidden = !cp.torch; } catch (e) {}
         try { if (cam.track.applyConstraints) cam.track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(function () {}); } catch (e) {}
         setTimeout(camLayout, 50); setTimeout(camLayout, 400);
-        clearInterval(cam.timer); cam.timer = setInterval(camAutoTick, 300);
+        clearInterval(cam.timer); cam.timer = setInterval(camAutoTick, 250);
       })
       .catch(function () {
         closeCam();
@@ -543,7 +580,7 @@
   }
 
   function closeCam() {
-    clearInterval(cam.timer); cam.det = null; cam.miss = 0;
+    clearInterval(cam.timer); cam.det = null; cam.miss = 0; cam.hist = []; cam.needMove = false;
     if (cam.stream) { cam.stream.getTracks().forEach(function (t) { t.stop(); }); }
     cam.stream = null; cam.track = null; cam.torch = false;
     try { $("camVideo").srcObject = null; } catch (e) {}
@@ -569,7 +606,7 @@
       photos.push({ blob: b, url: URL.createObjectURL(b) });
       camLayout(); scheduleAi();
       if (photos.length >= (CFG.MAX_PHOTOS || 5)) { closeCam(); }
-      else { $("camMsg").textContent = "Photo " + photos.length + " prise. Prends la suivante (dos, code-barres…) ou « Terminé »."; }
+      else { $("camMsg").textContent = "Photo " + photos.length + " prise ✔ Bouge vers la suivante (dos, code-barres…) ou « Terminé »."; }
     }, "image/jpeg", CFG.PHOTO_QUALITY || 0.72);
   }
 
@@ -577,7 +614,8 @@
     $("camBtn").onclick = openCam;
     $("camShot").onclick = camShot;
     $("camClose").onclick = closeCam;
-    $("camSize").onclick = function () { cam.size = (cam.size + 1) % CAM_SIZES.length; cam.det = null; cam.miss = 0; camLayout(); };
+    $("camSize").onclick = function () { cam.size = (cam.size + 1) % CAM_SIZES.length; cam.det = null; cam.miss = 0; cam.hist = []; camState("idle"); camLayout(); };
+    $("camAuto").onclick = function () { cam.autoShot = !cam.autoShot; $("camAuto").textContent = "⚡ Auto : " + (cam.autoShot ? "OUI" : "NON"); };
     $("camTorch").onclick = function () {
       cam.torch = !cam.torch;
       try { cam.track.applyConstraints({ advanced: [{ torch: cam.torch }] }).catch(function () {}); } catch (e) {}
