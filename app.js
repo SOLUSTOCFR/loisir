@@ -432,7 +432,7 @@
 
 
   // ---------- Appareil photo avec cadre en direct + recadrage automatique ----------
-  var cam = { stream: null, size: 0, track: null, torch: false, det: null, miss: 0, timer: null, hist: [], last: 0, lastBox: null, needMove: false, autoShot: true, seed: null, seedUntil: 0 };
+  var cam = { stream: null, size: 0, track: null, torch: false, det: null, miss: 0, timer: null, hist: [], last: 0, lastBox: null, needMove: false, autoShot: true, seed: null, seedUntil: 0, lock: false };
   var CAM_SIZES = [{ n: "auto (suit le produit)", auto: true, w: 0.92, h: 0.84 }, { n: "grand", w: 0.92, h: 0.84 }, { n: "moyen", w: 0.74, h: 0.62 }, { n: "petit", w: 0.54, h: 0.42 }, { n: "plein écran", w: 1, h: 1 }];
 
   function camGuideRect() {
@@ -487,41 +487,76 @@
     var isBg = []; for (c = 0; c < K; c++) isBg.push(bc[c] >= 3 && tc[c] > 0 && (bc[c] / bt) / (tc[c] / n) >= 0.5);
     var m0 = new Uint8Array(n), m = new Uint8Array(n);
     for (i = 0; i < n; i++) m0[i] = isBg[asg[i]] ? 0 : 1;
+    // lissage, puis « ouverture » (érosion + dilatation) : coupe les liaisons fines (main, ombre) collées au produit
     for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
       var cnt = 0;
       for (var yy = -1; yy <= 1; yy++) for (var xx = -1; xx <= 1; xx++) cnt += m0[(y + yy) * W + x + xx];
       m[y * W + x] = cnt >= 5 ? 1 : 0;
     }
+    var er = new Uint8Array(n), di = new Uint8Array(n);
+    for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+      var all = 1;
+      for (var ey = -1; ey <= 1 && all; ey++) for (var ex = -1; ex <= 1; ex++) if (!m[(y + ey) * W + x + ex]) { all = 0; break; }
+      er[y * W + x] = all;
+    }
+    for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+      if (er[y * W + x]) for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) di[(y + dy) * W + x + dx] = 1;
+    }
+    for (i = 0; i < n; i++) m[i] = di[i] & m[i];
     var seed = null;
     if (cam.seed && Date.now() < cam.seedUntil) seed = { x: Math.round(cam.seed.x * (W - 1)), y: Math.round(cam.seed.y * (H - 1)) };
-    var seen = new Uint8Array(n), best = null, bestScore = 0, stack = [];
+    var seen = new Uint8Array(n), best = null, bestScore = 0, stack = [], cxC = (W >> 1), cyC = (H >> 1);
     for (i = 0; i < n; i++) {
       if (!m[i] || seen[i]) continue;
-      var x0 = W, y0 = H, x1 = 0, y1 = 0, area = 0, sx = 0, sy = 0, hasSeed = false;
+      var x0 = W, y0 = H, x1 = 0, y1 = 0, area = 0, sx = 0, sy = 0, hasSeed = false, hasCenter = false, pix = [];
       stack.length = 0; stack.push(i); seen[i] = 1;
       while (stack.length) {
         var p = stack.pop(), px = p % W, py = (p - px) / W;
-        area++; sx += px; sy += py;
+        area++; sx += px; sy += py; pix.push(p);
         if (seed && Math.abs(px - seed.x) <= 2 && Math.abs(py - seed.y) <= 2) hasSeed = true;
+        if (Math.abs(px - cxC) <= 3 && Math.abs(py - cyC) <= 3) hasCenter = true;
         if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
         var nb = [p - 1, p + 1, p - W, p + W];
         for (var k = 0; k < 4; k++) { var q = nb[k]; if (q >= 0 && q < n && m[q] && !seen[q]) { if ((k === 0 && px === 0) || (k === 1 && px === W - 1)) continue; seen[q] = 1; stack.push(q); } }
       }
-      if (area < n * 0.012) continue;
+      if (area < n * 0.01) continue;
       var touch = (x0 <= 1) + (y0 <= 1) + (x1 >= W - 2) + (y1 >= H - 2);
       if (touch >= 3 && !hasSeed) continue; // colle à 3 bords : c'est le fond
       var bw0 = x1 - x0 + 1, bh0 = y1 - y0 + 1;
-      if (touch >= 1 && !hasSeed && (bw0 > 3 * bh0 || bh0 > 3 * bw0)) continue; // bande étroite le long d'un bord : ombre, plinthe…
+      if (touch >= 1 && !hasSeed && (bw0 > 3 * bh0 || bh0 > 3 * bw0)) continue; // bande étroite le long d'un bord
       var dc = Math.hypot(sx / area - W / 2, sy / area - H / 2) / Math.hypot(W / 2, H / 2);
-      var score = hasSeed ? 1e9 : area * (1 - 0.75 * dc);
-      if (score > bestScore) { bestScore = score; best = { x0: x0, y0: y0, x1: x1, y1: y1 }; }
+      var score = hasSeed ? 1e9 : area * Math.pow(1 - 0.8 * dc, 2) * (hasCenter ? 2.5 : 1);
+      if (score > bestScore) { bestScore = score; best = { x0: x0, y0: y0, x1: x1, y1: y1, pix: pix }; }
     }
     if (!best) return null;
-    var bw = best.x1 - best.x0 + 1, bh = best.y1 - best.y0 + 1, mx = bw * 0.03 + 0.6, my = bh * 0.03 + 0.6;
+    var bw = best.x1 - best.x0 + 1, bh = best.y1 - best.y0 + 1, mx = bw * 0.015 + 0.4, my = bh * 0.015 + 0.4;
     var rx = Math.max(0, best.x0 - mx), ry = Math.max(0, best.y0 - my);
     var rw = Math.min(W - rx, bw + 2 * mx), rh = Math.min(H - ry, bh + 2 * my);
     if (rw * rh > 0.92 * n || rw < W * 0.05 || rh < H * 0.05) return null;
-    return { x: rx / W, y: ry / H, w: rw / W, h: rh / H };
+    return { x: rx / W, y: ry / H, w: rw / W, h: rh / H, pix: best.pix, W: W, H: H };
+  }
+
+  // Contour réel du produit, dessiné en direct sur la vidéo (arêtes de la zone détectée)
+  function drawOutline(r) {
+    var cv = $("camOver"), W = r ? r.W : 96, H = r ? r.H : 54, S = 4;
+    if (cv.width !== W * S) { cv.width = W * S; cv.height = H * S; }
+    var cx = cv.getContext("2d"); cx.clearRect(0, 0, cv.width, cv.height);
+    if (!r || !r.pix) return;
+    var g = new Uint8Array(W * H), i, p;
+    for (i = 0; i < r.pix.length; i++) g[r.pix[i]] = 1;
+    cx.fillStyle = "rgba(34,197,94,.18)";
+    for (i = 0; i < r.pix.length; i++) { p = r.pix[i]; cx.fillRect((p % W) * S, Math.floor(p / W) * S, S, S); }
+    cx.beginPath();
+    for (i = 0; i < r.pix.length; i++) {
+      p = r.pix[i]; var x = p % W, y = (p - x) / W, X = x * S, Y = y * S;
+      if (x === 0 || !g[p - 1]) { cx.moveTo(X, Y); cx.lineTo(X, Y + S); }
+      if (x === W - 1 || !g[p + 1]) { cx.moveTo(X + S, Y); cx.lineTo(X + S, Y + S); }
+      if (y === 0 || !g[p - W]) { cx.moveTo(X, Y); cx.lineTo(X + S, Y); }
+      if (y === H - 1 || !g[p + W]) { cx.moveTo(X, Y + S); cx.lineTo(X + S, Y + S); }
+    }
+    cx.lineWidth = 2.5; cx.lineJoin = "round"; cx.lineCap = "round";
+    cx.strokeStyle = cam.lock ? "#22c55e" : "#fbbf24"; cx.shadowColor = "rgba(0,0,0,.6)"; cx.shadowBlur = 4;
+    cx.stroke();
   }
 
   // Auto-déclenchement : quand le cadre colle au produit et ne bouge plus (≈ 1,2 s), la photo part toute seule.
@@ -546,8 +581,10 @@
   }
 
   function camAutoTick() {
-    if (!cam.stream || cam.size !== 0 || !$("camDlg").open) return;
+    if (!cam.stream || !$("camDlg").open) return;
+    if (cam.size !== 0) { drawOutline(null); return; }
     var r = detectSubject($("camVideo")), a = cam.det;
+    drawOutline(r);
     if (r) { cam.miss = 0; cam.det = a ? { x: a.x + (r.x - a.x) * 0.5, y: a.y + (r.y - a.y) * 0.5, w: a.w + (r.w - a.w) * 0.5, h: a.h + (r.h - a.h) * 0.5 } : r; }
     else if (++cam.miss > 3) cam.det = null;
     camLayout();
@@ -558,9 +595,10 @@
       if (!r || !cam.lastBox || Math.abs(r.x - cam.lastBox.x) > 0.12 || Math.abs(r.y - cam.lastBox.y) > 0.12 || Math.abs(r.w - cam.lastBox.w) > 0.15) cam.needMove = false;
       camState(r ? "track" : "idle"); return;
     }
+    cam.lock = false;
     var ready = r && boxOk(r) && cam.hist.length >= 5 && boxStable(cam.hist);
     if (!ready) { camState(r ? "track" : "idle"); if (r) $("camMsg").textContent = "Cadre trouvé : garde le téléphone immobile…"; return; }
-    camState("lock");
+    camState("lock"); cam.lock = true; drawOutline(r);
     if (!cam.autoShot) { $("camMsg").textContent = "Cadrage parfait ✔ appuie sur le bouton rond."; return; }
     if (now - cam.last < 2500) return;
     $("camMsg").textContent = "Cadrage parfait ✔ photo !";
@@ -644,7 +682,7 @@
       $("camMsg").textContent = "Produit choisi : le cadre se place dessus…";
     });
     $("camClose").onclick = closeCam;
-    $("camSize").onclick = function () { cam.size = (cam.size + 1) % CAM_SIZES.length; cam.det = null; cam.miss = 0; cam.hist = []; camState("idle"); camLayout(); };
+    $("camSize").onclick = function () { cam.size = (cam.size + 1) % CAM_SIZES.length; drawOutline(null); cam.det = null; cam.miss = 0; cam.hist = []; camState("idle"); camLayout(); };
     $("camAuto").onclick = function () { cam.autoShot = !cam.autoShot; $("camAuto").textContent = "⚡ Auto : " + (cam.autoShot ? "OUI" : "NON"); };
     $("camTorch").onclick = function () {
       cam.torch = !cam.torch;

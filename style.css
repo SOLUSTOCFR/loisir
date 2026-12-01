@@ -112,3 +112,4 @@ dialog.cam[open]{display:flex;flex-direction:column}
 .shutter{width:74px;height:74px;border-radius:50%;border:5px solid #fff;background:#d33;flex:none}
 .shutter:active{transform:scale(.92)}
 [hidden]{display:none!important}
+#camOver{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
