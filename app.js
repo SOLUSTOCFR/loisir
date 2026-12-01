@@ -432,7 +432,7 @@
 
 
   // ---------- Appareil photo avec cadre en direct + recadrage automatique ----------
-  var cam = { stream: null, size: 0, track: null, torch: false, det: null, miss: 0, timer: null, hist: [], last: 0, lastBox: null, needMove: false, autoShot: true };
+  var cam = { stream: null, size: 0, track: null, torch: false, det: null, miss: 0, timer: null, hist: [], last: 0, lastBox: null, needMove: false, autoShot: true, seed: null, seedUntil: 0 };
   var CAM_SIZES = [{ n: "auto (suit le produit)", auto: true, w: 0.92, h: 0.84 }, { n: "grand", w: 0.92, h: 0.84 }, { n: "moyen", w: 0.74, h: 0.62 }, { n: "petit", w: 0.54, h: 0.42 }, { n: "plein écran", w: 1, h: 1 }];
 
   function camGuideRect() {
@@ -442,14 +442,16 @@
       var vw = v.videoWidth, vh = v.videoHeight, k = Math.max(W / vw, H / vh), ox = (vw * k - W) / 2, oy = (vh * k - H) / 2;
       var ax = Math.max(0, cam.det.x * vw * k - ox), ay = Math.max(0, cam.det.y * vh * k - oy);
       var aw = Math.min(W - ax, cam.det.w * vw * k), ah = Math.min(H - ay, cam.det.h * vh * k);
-      if (aw > W * 0.15 && ah > H * 0.12) return { x: ax, y: ay, w: aw, h: ah, W: W, H: H };
+      if (aw > W * 0.06 && ah > H * 0.08) return { x: ax, y: ay, w: aw, h: ah, W: W, H: H };
     }
-    var gw = W * z.w, gh = H * z.h;
+    var fw = (z.auto ? 0.6 : z.w), fh = (z.auto ? 0.5 : z.h);
+    var gw = W * fw, gh = H * fh;
     return { x: (W - gw) / 2, y: (H - gh) / 2, w: gw, h: gh, W: W, H: H };
   }
 
 
-  // Détection du produit : on repère ce qui se distingue du fond (couleur de la bordure de l'image) et on cadre dessus.
+  // Détection du produit : on regroupe les couleurs de l'image (k-means), on repère celles qui forment le fond
+  // (elles dominent le pourtour), et le produit est ce qui reste au centre. Un appui sur l'écran choisit le produit.
   var detCv = document.createElement("canvas");
   function detectSubject(v) {
     if (!v.videoWidth) return null;
@@ -457,49 +459,68 @@
     detCv.width = W; detCv.height = H;
     var cx = detCv.getContext("2d", { willReadFrequently: true });
     cx.drawImage(v, 0, 0, W, H);
-    var d = cx.getImageData(0, 0, W, H).data, x, y, i;
-    var rs = [], gs = [], bs = [], t = 5;
-    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-      if (x < t || y < t || x >= W - t || y >= H - t) { i = (y * W + x) * 4; rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]); }
+    var d = cx.getImageData(0, 0, W, H).data, x, y, i, j, c;
+    var K = 6, cen = [], isBorder = new Uint8Array(n), t = 5;
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) if (x < t || y < t || x >= W - t || y >= H - t) isBorder[y * W + x] = 1;
+    var dist = function (p, q) { return Math.abs(d[p * 4] - q[0]) + Math.abs(d[p * 4 + 1] - q[1]) + Math.abs(d[p * 4 + 2] - q[2]); };
+    // départ : un pixel du pourtour, puis le pixel le plus éloigné des centres déjà choisis
+    var p0 = 0; cen.push([d[0], d[1], d[2]]);
+    for (c = 1; c < K; c++) {
+      var far = 0, fd = -1;
+      for (i = 0; i < n; i += 3) { var m = 1e9; for (j = 0; j < cen.length; j++) { var dd = dist(i, cen[j]); if (dd < m) m = dd; } if (m > fd) { fd = m; far = i; } }
+      cen.push([d[far * 4], d[far * 4 + 1], d[far * 4 + 2]]);
     }
-    var med = function (a) { a.sort(function (p, q) { return p - q; }); return a[a.length >> 1]; };
-    var mr = med(rs), mg = med(gs), mb = med(bs);
+    var asg = new Uint8Array(n);
+    for (var it = 0; it < 6; it++) {
+      var sum = []; for (c = 0; c < K; c++) sum.push([0, 0, 0, 0]);
+      for (i = 0; i < n; i++) {
+        var bi = 0, bd = 1e9;
+        for (c = 0; c < K; c++) { var e = dist(i, cen[c]); if (e < bd) { bd = e; bi = c; } }
+        asg[i] = bi; var sm = sum[bi]; sm[0] += d[i * 4]; sm[1] += d[i * 4 + 1]; sm[2] += d[i * 4 + 2]; sm[3]++;
+      }
+      for (c = 0; c < K; c++) if (sum[c][3]) cen[c] = [sum[c][0] / sum[c][3], sum[c][1] / sum[c][3], sum[c][2] / sum[c][3]];
+    }
+    // clusters de fond = ceux qui pèsent au moins 12 % du pourtour
+    var bc = new Array(K).fill(0), tc = new Array(K).fill(0), bt = 0;
+    for (i = 0; i < n; i++) { tc[asg[i]]++; if (isBorder[i]) { bc[asg[i]]++; bt++; } }
+    // une couleur est « fond » si elle est aussi présente sur le pourtour que dans le reste de l'image
+    var isBg = []; for (c = 0; c < K; c++) isBg.push(bc[c] >= 3 && tc[c] > 0 && (bc[c] / bt) / (tc[c] / n) >= 0.5);
     var m0 = new Uint8Array(n), m = new Uint8Array(n);
-    for (i = 0; i < n; i++) {
-      var dist = Math.abs(d[i * 4] - mr) + Math.abs(d[i * 4 + 1] - mg) + Math.abs(d[i * 4 + 2] - mb);
-      m0[i] = dist > 80 ? 1 : 0;
-    }
-    // lissage (vote majoritaire 3x3) pour effacer le grain du sol
+    for (i = 0; i < n; i++) m0[i] = isBg[asg[i]] ? 0 : 1;
     for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
-      var c = 0;
-      for (var yy = -1; yy <= 1; yy++) for (var xx = -1; xx <= 1; xx++) c += m0[(y + yy) * W + x + xx];
-      m[y * W + x] = c >= 5 ? 1 : 0;
+      var cnt = 0;
+      for (var yy = -1; yy <= 1; yy++) for (var xx = -1; xx <= 1; xx++) cnt += m0[(y + yy) * W + x + xx];
+      m[y * W + x] = cnt >= 5 ? 1 : 0;
     }
-    // composantes connexes : on garde la plus grande et la plus proche du centre
+    var seed = null;
+    if (cam.seed && Date.now() < cam.seedUntil) seed = { x: Math.round(cam.seed.x * (W - 1)), y: Math.round(cam.seed.y * (H - 1)) };
     var seen = new Uint8Array(n), best = null, bestScore = 0, stack = [];
     for (i = 0; i < n; i++) {
       if (!m[i] || seen[i]) continue;
-      var x0 = W, y0 = H, x1 = 0, y1 = 0, area = 0, sx = 0, sy = 0;
+      var x0 = W, y0 = H, x1 = 0, y1 = 0, area = 0, sx = 0, sy = 0, hasSeed = false;
       stack.length = 0; stack.push(i); seen[i] = 1;
       while (stack.length) {
         var p = stack.pop(), px = p % W, py = (p - px) / W;
         area++; sx += px; sy += py;
+        if (seed && Math.abs(px - seed.x) <= 2 && Math.abs(py - seed.y) <= 2) hasSeed = true;
         if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
         var nb = [p - 1, p + 1, p - W, p + W];
         for (var k = 0; k < 4; k++) { var q = nb[k]; if (q >= 0 && q < n && m[q] && !seen[q]) { if ((k === 0 && px === 0) || (k === 1 && px === W - 1)) continue; seen[q] = 1; stack.push(q); } }
       }
-      if (area < n * 0.015) continue;
+      if (area < n * 0.012) continue;
       var touch = (x0 <= 1) + (y0 <= 1) + (x1 >= W - 2) + (y1 >= H - 2);
-      if (touch >= 3) continue; // colle à 3 bords : c'est le fond, pas le produit
+      if (touch >= 3 && !hasSeed) continue; // colle à 3 bords : c'est le fond
+      var bw0 = x1 - x0 + 1, bh0 = y1 - y0 + 1;
+      if (touch >= 1 && !hasSeed && (bw0 > 3 * bh0 || bh0 > 3 * bw0)) continue; // bande étroite le long d'un bord : ombre, plinthe…
       var dc = Math.hypot(sx / area - W / 2, sy / area - H / 2) / Math.hypot(W / 2, H / 2);
-      var score = area * (1 - 0.7 * dc);
+      var score = hasSeed ? 1e9 : area * (1 - 0.75 * dc);
       if (score > bestScore) { bestScore = score; best = { x0: x0, y0: y0, x1: x1, y1: y1 }; }
     }
     if (!best) return null;
-    var bw = best.x1 - best.x0 + 1, bh = best.y1 - best.y0 + 1, mx = bw * 0.04 + 1, my = bh * 0.04 + 1;
+    var bw = best.x1 - best.x0 + 1, bh = best.y1 - best.y0 + 1, mx = bw * 0.03 + 0.6, my = bh * 0.03 + 0.6;
     var rx = Math.max(0, best.x0 - mx), ry = Math.max(0, best.y0 - my);
     var rw = Math.min(W - rx, bw + 2 * mx), rh = Math.min(H - ry, bh + 2 * my);
-    if (rw * rh > 0.9 * n || rw < W * 0.12 || rh < H * 0.12) return null;
+    if (rw * rh > 0.92 * n || rw < W * 0.05 || rh < H * 0.05) return null;
     return { x: rx / W, y: ry / H, w: rw / W, h: rh / H };
   }
 
@@ -508,7 +529,7 @@
     // produit entier dans l'image, ni minuscule ni collé aux bords, plutôt au centre
     var cxm = r.x + r.w / 2, cym = r.y + r.h / 2;
     return r.x > 0.02 && r.y > 0.02 && r.x + r.w < 0.98 && r.y + r.h < 0.98 &&
-      r.w * r.h > 0.08 && r.w * r.h < 0.8 && Math.abs(cxm - 0.5) < 0.28 && Math.abs(cym - 0.5) < 0.28;
+      r.w * r.h > 0.03 && r.w * r.h < 0.8 && Math.abs(cxm - 0.5) < 0.28 && Math.abs(cym - 0.5) < 0.28;
   }
   function boxStable(list) {
     for (var i = 1; i < list.length; i++) {
@@ -566,7 +587,7 @@
         cam.stream = st; cam.track = st.getVideoTracks()[0];
         var v = $("camVideo"); v.srcObject = st;
         var p = v.play(); if (p && p.catch) p.catch(function () {});
-        $("camMsg").textContent = "Vise le produit : le cadre se place dessus. Quand il devient vert, la photo part toute seule.";
+        $("camMsg").textContent = "Vise le produit (ou touche-le à l'écran) : le cadre se place dessus. Quand il devient vert, la photo part.";
         try { var cp = cam.track.getCapabilities ? cam.track.getCapabilities() : {}; $("camTorch").hidden = !cp.torch; } catch (e) {}
         try { if (cam.track.applyConstraints) cam.track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(function () {}); } catch (e) {}
         setTimeout(camLayout, 50); setTimeout(camLayout, 400);
@@ -613,6 +634,15 @@
   function bindCam() {
     $("camBtn").onclick = openCam;
     $("camShot").onclick = camShot;
+    $("camWrap").addEventListener("click", function (e) {
+      if (cam.size !== 0 || !cam.stream) return;
+      var r = $("camWrap").getBoundingClientRect(), v = $("camVideo");
+      if (!v.videoWidth) return;
+      var k = Math.max(r.width / v.videoWidth, r.height / v.videoHeight), ox = (v.videoWidth * k - r.width) / 2, oy = (v.videoHeight * k - r.height) / 2;
+      cam.seed = { x: Math.min(1, Math.max(0, ((e.clientX - r.left + ox) / k) / v.videoWidth)), y: Math.min(1, Math.max(0, ((e.clientY - r.top + oy) / k) / v.videoHeight)) };
+      cam.seedUntil = Date.now() + 6000; cam.det = null; cam.hist = []; cam.needMove = false;
+      $("camMsg").textContent = "Produit choisi : le cadre se place dessus…";
+    });
     $("camClose").onclick = closeCam;
     $("camSize").onclick = function () { cam.size = (cam.size + 1) % CAM_SIZES.length; cam.det = null; cam.miss = 0; cam.hist = []; camState("idle"); camLayout(); };
     $("camAuto").onclick = function () { cam.autoShot = !cam.autoShot; $("camAuto").textContent = "⚡ Auto : " + (cam.autoShot ? "OUI" : "NON"); };
