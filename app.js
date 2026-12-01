@@ -300,7 +300,7 @@
     $("aiBtn").disabled = photos.length < 1;
     $("aiBtn").textContent = photos.length < 1 ? "✨ Lire les photos (IA) — prends d'abord une photo" : "✨ Lire les photos (IA)";
     var full = photos.length >= (CFG.MAX_PHOTOS || 5);
-    $("photoBtn").classList.toggle("disabled", full); $("photoBtn2").classList.toggle("disabled", full);
+    $("camBtn").classList.toggle("disabled", full); $("photoBtn").classList.toggle("disabled", full); $("photoBtn2").classList.toggle("disabled", full);
   }
 
   function compress(file) {
@@ -428,6 +428,91 @@
       if (!b) { toast("Photo illisible, réessaie."); return; }
       photos.push({ blob: b, url: URL.createObjectURL(b) }); renderThumbs(); scheduleAi();
     }, "image/jpeg", CFG.PHOTO_QUALITY || 0.72);
+  }
+
+
+  // ---------- Appareil photo avec cadre en direct + recadrage automatique ----------
+  var cam = { stream: null, size: 0, track: null, torch: false };
+  var CAM_SIZES = [{ n: "grand", w: 0.92, h: 0.84 }, { n: "moyen", w: 0.74, h: 0.62 }, { n: "petit", w: 0.54, h: 0.42 }, { n: "plein écran", w: 1, h: 1 }];
+
+  function camGuideRect() {
+    var wrap = $("camWrap"), W = wrap.clientWidth, H = wrap.clientHeight, z = CAM_SIZES[cam.size];
+    var gw = W * z.w, gh = H * z.h;
+    return { x: (W - gw) / 2, y: (H - gh) / 2, w: gw, h: gh, W: W, H: H };
+  }
+
+  function camLayout() {
+    var g = camGuideRect(), s = $("camGuide").style;
+    s.left = g.x + "px"; s.top = g.y + "px"; s.width = g.w + "px"; s.height = g.h + "px";
+    s.borderColor = CAM_SIZES[cam.size].w === 1 ? "transparent" : "#fff";
+    $("camSize").textContent = "Cadre : " + CAM_SIZES[cam.size].n;
+    $("camCount").textContent = "📷 " + photos.length + " / " + (CFG.MAX_PHOTOS || 5);
+  }
+
+  function openCam() {
+    if (photos.length >= (CFG.MAX_PHOTOS || 5)) { toast("Maximum " + (CFG.MAX_PHOTOS || 5) + " photos."); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $("fPhoto").click(); return; }
+    $("camDlg").showModal();
+    $("camMsg").textContent = "Ouverture de la caméra…";
+    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } } })
+      .then(function (st) {
+        cam.stream = st; cam.track = st.getVideoTracks()[0];
+        var v = $("camVideo"); v.srcObject = st;
+        var p = v.play(); if (p && p.catch) p.catch(function () {});
+        $("camMsg").textContent = "Cadre l'article dans le rectangle, puis appuie sur le bouton rond.";
+        try { var cp = cam.track.getCapabilities ? cam.track.getCapabilities() : {}; $("camTorch").hidden = !cp.torch; } catch (e) {}
+        try { if (cam.track.applyConstraints) cam.track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(function () {}); } catch (e) {}
+        setTimeout(camLayout, 50); setTimeout(camLayout, 400);
+      })
+      .catch(function () {
+        closeCam();
+        toast("Caméra non autorisée : j'ouvre l'appareil photo du téléphone.");
+        $("fPhoto").click();
+      });
+  }
+
+  function closeCam() {
+    if (cam.stream) { cam.stream.getTracks().forEach(function (t) { t.stop(); }); }
+    cam.stream = null; cam.track = null; cam.torch = false;
+    try { $("camVideo").srcObject = null; } catch (e) {}
+    try { $("camDlg").close(); } catch (e) {}
+    renderThumbs();
+  }
+
+  function camShot() {
+    var v = $("camVideo");
+    if (!cam.stream || !v.videoWidth) { return; }
+    if (photos.length >= (CFG.MAX_PHOTOS || 5)) { closeCam(); return; }
+    var g = camGuideRect(), vw = v.videoWidth, vh = v.videoHeight;
+    // la vidéo est affichée en « cover » : on retrouve la zone de la vidéo qui est sous le rectangle
+    var k = Math.max(g.W / vw, g.H / vh), ox = (vw * k - g.W) / 2, oy = (vh * k - g.H) / 2;
+    var sx = Math.max(0, Math.round((g.x + ox) / k)), sy = Math.max(0, Math.round((g.y + oy) / k));
+    var sw = Math.min(vw - sx, Math.round(g.w / k)), sh = Math.min(vh - sy, Math.round(g.h / k));
+    var side = CFG.PHOTO_MAX_SIDE || 1600, s = Math.min(1, side / Math.max(sw, sh));
+    var cv = document.createElement("canvas"); cv.width = Math.max(1, Math.round(sw * s)); cv.height = Math.max(1, Math.round(sh * s));
+    cv.getContext("2d").drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    var f = $("camFlash"); f.classList.add("on"); setTimeout(function () { f.classList.remove("on"); }, 80);
+    cv.toBlob(function (b) {
+      if (!b) { toast("Photo illisible, réessaie."); return; }
+      photos.push({ blob: b, url: URL.createObjectURL(b) });
+      camLayout(); scheduleAi();
+      if (photos.length >= (CFG.MAX_PHOTOS || 5)) { closeCam(); }
+      else { $("camMsg").textContent = "Photo " + photos.length + " prise. Prends la suivante (dos, code-barres…) ou « Terminé »."; }
+    }, "image/jpeg", CFG.PHOTO_QUALITY || 0.72);
+  }
+
+  function bindCam() {
+    $("camBtn").onclick = openCam;
+    $("camShot").onclick = camShot;
+    $("camClose").onclick = closeCam;
+    $("camSize").onclick = function () { cam.size = (cam.size + 1) % CAM_SIZES.length; camLayout(); };
+    $("camTorch").onclick = function () {
+      cam.torch = !cam.torch;
+      try { cam.track.applyConstraints({ advanced: [{ torch: cam.torch }] }).catch(function () {}); } catch (e) {}
+    };
+    $("camDlg").addEventListener("cancel", function (e) { e.preventDefault(); closeCam(); });
+    window.addEventListener("resize", function () { if ($("camDlg").open) camLayout(); });
+    window.addEventListener("orientationchange", function () { setTimeout(function () { if ($("camDlg").open) camLayout(); }, 300); });
   }
 
   function bindCrop() {
@@ -714,7 +799,7 @@
     $("varRows").addEventListener("click", function (e) {
       var b = e.target.closest(".vDel"); if (b) { b.closest(".varRow").remove(); updateTotal(); }
     });
-    $("fPhoto").addEventListener("change", onPhoto); $("fPhotoGal").addEventListener("change", onPhoto);
+    bindCam(); $("fPhoto").addEventListener("change", onPhoto); $("fPhotoGal").addEventListener("change", onPhoto);
     $("scanBtn").onclick = openScan; $("scanClose").onclick = closeScan;
     $("scanDlg").addEventListener("cancel", function (e) { e.preventDefault(); closeScan(); });
     $("cancelEdit").onclick = function () { resetForm(false); };

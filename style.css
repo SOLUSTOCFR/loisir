@@ -92,3 +92,23 @@ input.ai,textarea.ai{background:#fff6cc;border-color:#d4a800}
 .primary.small{min-height:40px;padding:8px 14px;font-size:15px}
 .banner.okb{border-color:var(--ok);color:var(--ok)}
 [hidden]{display:none !important}
+
+/* Appareil photo avec cadre en direct */
+dialog.cam{width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;padding:0;border:0;border-radius:0;background:#000;color:#fff}
+dialog.cam[open]{display:flex;flex-direction:column}
+#camWrap{position:relative;flex:1;min-height:0;overflow:hidden;background:#000}
+#camVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#camGuide{position:absolute;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 100vmax rgba(0,0,0,.5);pointer-events:none}
+#camGuide::before,#camGuide::after{content:"";position:absolute;left:50%;top:50%;background:rgba(255,255,255,.7)}
+#camGuide::before{width:22px;height:2px;margin-left:-11px}
+#camGuide::after{width:2px;height:22px;margin-top:-11px}
+#camCount{position:absolute;top:10px;left:12px;background:rgba(0,0,0,.6);padding:4px 10px;border-radius:999px;font-weight:700}
+#camFlash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+#camFlash.on{opacity:.8;transition:none}
+.camMsg{margin:0;padding:6px 12px;text-align:center;font-size:.9em;background:#111}
+.camCtl{display:flex;align-items:center;justify-content:space-between;padding:10px 14px calc(12px + env(safe-area-inset-bottom));background:#111;gap:8px}
+.camSide{display:flex;flex-direction:column;gap:6px;min-width:104px}
+.camBtn{background:#333;color:#fff;border:0;border-radius:10px;padding:10px 12px;font-weight:600;min-width:104px}
+.shutter{width:74px;height:74px;border-radius:50%;border:5px solid #fff;background:#d33;flex:none}
+.shutter:active{transform:scale(.92)}
+[hidden]{display:none!important}

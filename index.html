@@ -77,7 +77,8 @@
 
       <div class="photos">
         <div id="thumbs" class="thumbs"></div>
-        <label class="photoBtn" id="photoBtn">📸 Prendre une photo (jusqu'à 5)
+        <button type="button" class="photoBtn" id="camBtn" style="width:100%;background:none;font-size:1em">📸 Prendre des photos (cadre en direct, jusqu'à 5)</button>
+        <label class="photoBtn light" id="photoBtn" hidden>📸 Appareil photo du téléphone
           <input id="fPhoto" type="file" accept="image/*" capture="environment" hidden>
         </label>
         <label class="photoBtn light" id="photoBtn2">🖼️ Choisir dans la galerie
@@ -151,13 +152,25 @@
   </section>
 </main>
 
-<p id="ver" class="muted small center" style="margin:0 0 24px">Version 2</p>
+<p id="ver" class="muted small center" style="margin:0 0 24px">Version 3</p>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <dialog id="scanDlg">
   <div id="reader"></div>
   <p id="scanMsg" class="muted center">Place le code-barres dans le cadre.</p>
   <button id="scanClose" class="secondary big">Fermer</button>
+</dialog>
+
+<dialog id="camDlg" class="cam">
+  <div id="camWrap"><video id="camVideo" autoplay playsinline muted></video><div id="camGuide"></div>
+    <div id="camCount"></div><div id="camFlash"></div></div>
+  <p id="camMsg" class="camMsg">Cadre l'article dans le rectangle, puis appuie sur le bouton rond.</p>
+  <div class="camCtl">
+    <button type="button" id="camClose" class="camBtn">✔ Terminé</button>
+    <button type="button" id="camShot" class="shutter" aria-label="Prendre la photo"></button>
+    <div class="camSide"><button type="button" id="camSize" class="camBtn">Cadre : grand</button>
+      <button type="button" id="camTorch" class="camBtn" hidden>💡 Lampe</button></div>
+  </div>
 </dialog>
 
 <dialog id="cropDlg">
