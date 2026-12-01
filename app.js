@@ -432,13 +432,83 @@
 
 
   // ---------- Appareil photo avec cadre en direct + recadrage automatique ----------
-  var cam = { stream: null, size: 0, track: null, torch: false };
-  var CAM_SIZES = [{ n: "grand", w: 0.92, h: 0.84 }, { n: "moyen", w: 0.74, h: 0.62 }, { n: "petit", w: 0.54, h: 0.42 }, { n: "plein écran", w: 1, h: 1 }];
+  var cam = { stream: null, size: 0, track: null, torch: false, det: null, miss: 0, timer: null };
+  var CAM_SIZES = [{ n: "auto (suit le produit)", auto: true, w: 0.92, h: 0.84 }, { n: "grand", w: 0.92, h: 0.84 }, { n: "moyen", w: 0.74, h: 0.62 }, { n: "petit", w: 0.54, h: 0.42 }, { n: "plein écran", w: 1, h: 1 }];
 
   function camGuideRect() {
     var wrap = $("camWrap"), W = wrap.clientWidth, H = wrap.clientHeight, z = CAM_SIZES[cam.size];
+    var v = $("camVideo");
+    if (z.auto && cam.det && v.videoWidth) {
+      var vw = v.videoWidth, vh = v.videoHeight, k = Math.max(W / vw, H / vh), ox = (vw * k - W) / 2, oy = (vh * k - H) / 2;
+      var ax = Math.max(0, cam.det.x * vw * k - ox), ay = Math.max(0, cam.det.y * vh * k - oy);
+      var aw = Math.min(W - ax, cam.det.w * vw * k), ah = Math.min(H - ay, cam.det.h * vh * k);
+      if (aw > W * 0.15 && ah > H * 0.12) return { x: ax, y: ay, w: aw, h: ah, W: W, H: H };
+    }
     var gw = W * z.w, gh = H * z.h;
     return { x: (W - gw) / 2, y: (H - gh) / 2, w: gw, h: gh, W: W, H: H };
+  }
+
+
+  // Détection du produit : on repère ce qui se distingue du fond (couleur de la bordure de l'image) et on cadre dessus.
+  var detCv = document.createElement("canvas");
+  function detectSubject(v) {
+    if (!v.videoWidth) return null;
+    var W = 96, H = Math.max(24, Math.round(96 * v.videoHeight / v.videoWidth)), n = W * H;
+    detCv.width = W; detCv.height = H;
+    var cx = detCv.getContext("2d", { willReadFrequently: true });
+    cx.drawImage(v, 0, 0, W, H);
+    var d = cx.getImageData(0, 0, W, H).data, x, y, i;
+    var rs = [], gs = [], bs = [], t = 5;
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+      if (x < t || y < t || x >= W - t || y >= H - t) { i = (y * W + x) * 4; rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]); }
+    }
+    var med = function (a) { a.sort(function (p, q) { return p - q; }); return a[a.length >> 1]; };
+    var mr = med(rs), mg = med(gs), mb = med(bs);
+    var m0 = new Uint8Array(n), m = new Uint8Array(n);
+    for (i = 0; i < n; i++) {
+      var dist = Math.abs(d[i * 4] - mr) + Math.abs(d[i * 4 + 1] - mg) + Math.abs(d[i * 4 + 2] - mb);
+      m0[i] = dist > 80 ? 1 : 0;
+    }
+    // lissage (vote majoritaire 3x3) pour effacer le grain du sol
+    for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+      var c = 0;
+      for (var yy = -1; yy <= 1; yy++) for (var xx = -1; xx <= 1; xx++) c += m0[(y + yy) * W + x + xx];
+      m[y * W + x] = c >= 5 ? 1 : 0;
+    }
+    // composantes connexes : on garde la plus grande et la plus proche du centre
+    var seen = new Uint8Array(n), best = null, bestScore = 0, stack = [];
+    for (i = 0; i < n; i++) {
+      if (!m[i] || seen[i]) continue;
+      var x0 = W, y0 = H, x1 = 0, y1 = 0, area = 0, sx = 0, sy = 0;
+      stack.length = 0; stack.push(i); seen[i] = 1;
+      while (stack.length) {
+        var p = stack.pop(), px = p % W, py = (p - px) / W;
+        area++; sx += px; sy += py;
+        if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+        var nb = [p - 1, p + 1, p - W, p + W];
+        for (var k = 0; k < 4; k++) { var q = nb[k]; if (q >= 0 && q < n && m[q] && !seen[q]) { if ((k === 0 && px === 0) || (k === 1 && px === W - 1)) continue; seen[q] = 1; stack.push(q); } }
+      }
+      if (area < n * 0.015) continue;
+      var touch = (x0 <= 1) + (y0 <= 1) + (x1 >= W - 2) + (y1 >= H - 2);
+      if (touch >= 3) continue; // colle à 3 bords : c'est le fond, pas le produit
+      var dc = Math.hypot(sx / area - W / 2, sy / area - H / 2) / Math.hypot(W / 2, H / 2);
+      var score = area * (1 - 0.7 * dc);
+      if (score > bestScore) { bestScore = score; best = { x0: x0, y0: y0, x1: x1, y1: y1 }; }
+    }
+    if (!best) return null;
+    var bw = best.x1 - best.x0 + 1, bh = best.y1 - best.y0 + 1, mx = bw * 0.07 + 1, my = bh * 0.07 + 1;
+    var rx = Math.max(0, best.x0 - mx), ry = Math.max(0, best.y0 - my);
+    var rw = Math.min(W - rx, bw + 2 * mx), rh = Math.min(H - ry, bh + 2 * my);
+    if (rw * rh > 0.9 * n || rw < W * 0.12 || rh < H * 0.12) return null;
+    return { x: rx / W, y: ry / H, w: rw / W, h: rh / H };
+  }
+
+  function camAutoTick() {
+    if (!cam.stream || cam.size !== 0 || !$("camDlg").open) return;
+    var r = detectSubject($("camVideo")), a = cam.det;
+    if (r) { cam.miss = 0; cam.det = a ? { x: a.x + (r.x - a.x) * 0.4, y: a.y + (r.y - a.y) * 0.4, w: a.w + (r.w - a.w) * 0.4, h: a.h + (r.h - a.h) * 0.4 } : r; }
+    else if (++cam.miss > 4) cam.det = null;
+    camLayout();
   }
 
   function camLayout() {
@@ -459,10 +529,11 @@
         cam.stream = st; cam.track = st.getVideoTracks()[0];
         var v = $("camVideo"); v.srcObject = st;
         var p = v.play(); if (p && p.catch) p.catch(function () {});
-        $("camMsg").textContent = "Cadre l'article dans le rectangle, puis appuie sur le bouton rond.";
+        $("camMsg").textContent = "Vise le produit : le cadre se place dessus tout seul. Appuie sur le bouton rond.";
         try { var cp = cam.track.getCapabilities ? cam.track.getCapabilities() : {}; $("camTorch").hidden = !cp.torch; } catch (e) {}
         try { if (cam.track.applyConstraints) cam.track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(function () {}); } catch (e) {}
         setTimeout(camLayout, 50); setTimeout(camLayout, 400);
+        clearInterval(cam.timer); cam.timer = setInterval(camAutoTick, 300);
       })
       .catch(function () {
         closeCam();
@@ -472,6 +543,7 @@
   }
 
   function closeCam() {
+    clearInterval(cam.timer); cam.det = null; cam.miss = 0;
     if (cam.stream) { cam.stream.getTracks().forEach(function (t) { t.stop(); }); }
     cam.stream = null; cam.track = null; cam.torch = false;
     try { $("camVideo").srcObject = null; } catch (e) {}
@@ -505,7 +577,7 @@
     $("camBtn").onclick = openCam;
     $("camShot").onclick = camShot;
     $("camClose").onclick = closeCam;
-    $("camSize").onclick = function () { cam.size = (cam.size + 1) % CAM_SIZES.length; camLayout(); };
+    $("camSize").onclick = function () { cam.size = (cam.size + 1) % CAM_SIZES.length; cam.det = null; cam.miss = 0; camLayout(); };
     $("camTorch").onclick = function () {
       cam.torch = !cam.torch;
       try { cam.track.applyConstraints({ advanced: [{ torch: cam.torch }] }).catch(function () {}); } catch (e) {}

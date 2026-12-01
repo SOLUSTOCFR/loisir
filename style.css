@@ -98,7 +98,7 @@ dialog.cam{width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;pad
 dialog.cam[open]{display:flex;flex-direction:column}
 #camWrap{position:relative;flex:1;min-height:0;overflow:hidden;background:#000}
 #camVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-#camGuide{position:absolute;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 100vmax rgba(0,0,0,.5);pointer-events:none}
+#camGuide{transition:left .2s,top .2s,width .2s,height .2s;position:absolute;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 100vmax rgba(0,0,0,.5);pointer-events:none}
 #camGuide::before,#camGuide::after{content:"";position:absolute;left:50%;top:50%;background:rgba(255,255,255,.7)}
 #camGuide::before{width:22px;height:2px;margin-left:-11px}
 #camGuide::after{width:2px;height:22px;margin-top:-11px}
